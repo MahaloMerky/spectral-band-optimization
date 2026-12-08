@@ -370,7 +370,8 @@ def method_tables(results_dir, generated, ks):
                     continue
                 jm = [float(r["min_jm"]) for r in runs]
                 best = max(runs, key=lambda r: float(r["min_jm"]))
-                gap = f"{float(best['gap']):.3f}" if best["gap"] else "--"
+                # A heuristic that reaches the optimum can show a gap of -1e-9 from rounding.
+                gap = f"{max(float(best['gap']), 0.0) + 0.0:.3f}" if best["gap"] else "--"
                 seconds = np.mean([float(r["seconds"]) for r in runs])
                 lines.append(f"{k} & {method} & {max(jm):.3f} & {np.median(jm):.3f} & {gap} & {seconds:.1f} \\\\")
             lines.append(r"\addlinespace")
@@ -596,11 +597,11 @@ def write_tables(scenes, table, results_rows, timings, n_bands, generated, ks, r
     lines += [r"\bottomrule", r"\end{tabular}"]
     (generated / "results_table.tex").write_text("\n".join(lines) + "\n")
 
-    lines = [r"\begin{tabular}{rrrrl}", r"\toprule",
-             r"$k$ & Subsets & Compute time & Subsets/s & Device \\", r"\midrule"]
+    lines = [r"\begin{tabular}{rrrrrl}", r"\toprule",
+             r"$k$ & Bands $n$ & Subsets & Compute time & Subsets/s & Device \\", r"\midrule"]
     for s in timings:
-        lines.append(f"{s['k']} & {s['subsets']:,} & {s['seconds']:.1f} s & {s['subsets_per_s']:,.0f} & "
-                     f"{latex_escape(s['device'])} \\\\")
+        lines.append(f"{s['k']} & {s['n_bands']} & {s['subsets']:,} & {s['seconds']:.1f} s & "
+                     f"{s['subsets_per_s']:,.0f} & {latex_escape(s['device'])} \\\\")
     lines += [r"\bottomrule", r"\end{tabular}"]
     (generated / "timing_table.tex").write_text("\n".join(lines) + "\n")
 

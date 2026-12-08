@@ -52,10 +52,16 @@ into resumable chunks through the combinatorial number system. This optimum
 serves as ground truth for practical heuristics and for a differentiable model
 that learns band centres and widths by gradient descent. The optimized designs
 are compared with Landsat 8/9 OLI and the proposed Landsat Next.
-The best three EMIT bands, at \bestBands\nm, reach a worst-case JM of
-\bestJM; the best three Landsat OLI bands fall \oliGap{} below that optimum.
-\todo{one sentence each on the heuristics, the learned bands and CPU
-scaling, from the final run.}
+After a spectral screen removes mislabelled water and vegetation, the best
+three EMIT bands, at \bestBands\nm, all in the shortwave infrared, reach a
+worst-case JM of \bestJM, and every scene-based fold selects the same pattern.
+The best three Landsat OLI bands fall \oliGap{} below that optimum and the best
+three Landsat Next bands 15\% below. Simulated annealing and a genetic
+algorithm recover the exact optimum, whereas greedy, mRMR and group-lasso
+selection fall 25--51\% short. Learned bands converge near 1.1 and 2.1\um{} but
+optimise average classification rather than the hardest pair. On an eight-core
+CPU, throughput rises only 1.4-fold beyond one thread, consistent with a
+memory-bound workload.
 \end{abstract}
 
 % ---------------------------------------------------------------------------
@@ -224,8 +230,9 @@ because it ties those two labels to the 0.65, 0.86 and 1.65\um{} reflectance,
 it must be reported when used. The final runs apply it with a 1.65\um{}
 threshold of 0.05 for water and an NDVI threshold of 0.4 for vegetation, which
 reduces the water class from 22{,}237 to 10{,}360 pixels and the vegetation
-class from 26{,}076 to 20{,}285, leaving the other classes unchanged. The
-preliminary results in Section~\ref{sec:prelim} predate the screen.
+class from 26{,}076 to 20{,}285, leaving the other classes unchanged. All
+results in Section~\ref{sec:results} use the screened labels; none of the
+selected bands lies at the screening wavelengths.
 
 \begin{figure}[t]
 \centering
@@ -504,66 +511,55 @@ and tables were generated at commit \texttt{\commitHash}.
 
 % ---------------------------------------------------------------------------
 \section{Results}
+\label{sec:results}
 
-\subsection{Preliminary pipeline test}
-\label{sec:prelim}
+Every exact search below scored all subsets and passed the four merge checks
+of Section~\ref{sec:exact}.
 
-\emph{These results test the pipeline end to end on the CPU. The cloud
-polygons are drafts, the label noise of Figure~\ref{fig:quality} is not yet
-corrected, and none of the selections below should be read as final.}
+\subsection{RQ1: Exact optima and the Landsat gap}
 
-The full pixel table, the three-fold statistics and the exact three-band
-searches all ran on real data, and every merge passed its four checks
-(Section~\ref{sec:exact}). Table~\ref{tab:prelim} and
-Figure~\ref{fig:selected} give the selected subsets. In every fold the
-worst-separated pairs are surface classes: urban versus bare soil, vegetation
-versus bare soil, and vegetation versus urban or urban versus water, with JM
-between 0.82 and 1.13 at $k=3$. The cloud classes are never the limiting pair.
-The three folds choose different subsets, from three visible and near-infrared
-bands to three shortwave-infrared bands, so the worst-case optimum is not yet
-stable across scenes; reducing the surface label noise is the next step.
+On all scenes the best three bands are \bestBands\nm, with a worst-case JM of
+\bestJM{} (Table~\ref{tab:exact}, Figure~\ref{fig:selected}). All three lie in
+the shortwave infrared: one just short of the 1.80--1.95\um{} water-vapour
+window and two near 2.2\um. Each fold, searched on its own training scenes,
+selects the same pattern, one band at 1.74--1.80\um{} and two at
+2.04--2.21\um, with worst-case JM between 0.96 and 1.23. The screen made this
+agreement possible: on the unscreened labels the same search chose 589, 649 and
+895\nm{} on all scenes (worst-case JM 0.86), and the folds chose anything from
+three visible and near-infrared bands to three shortwave-infrared bands.
+
+The limiting pair is urban versus bare soil, on all scenes (JM 1.10) and in
+every fold (0.96--1.23), followed by vegetation versus urban, bare soil versus
+sand, or urban versus sand. The cloud classes are never the limiting pair: with
+the optimal bands, liquid and ice cloud reach a JM of 1.82 on all scenes and
+2.00 in every fold.
 
 \begin{table}[t]
 \centering
-\caption{Preliminary selections on all scenes and on each fold's training
+\caption{Exact three-band optima on all scenes and on each fold's training
 scenes (worst-case JM ranks the subsets; near-ties are broken by mean JM).}
-\label{tab:prelim}
+\label{tab:exact}
 \input{generated/results_table}
 \end{table}
 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{selected_bands}
-\caption{Preliminary selected bands (bottom; black: all scenes, grey: folds)
+\caption{Exact three-band optima (bottom; black: all scenes, grey: folds)
 under the class-mean TOA spectra (top).}
 \label{fig:selected}
 \end{figure}
 
-Exhaustive scoring ran at about $3.7\times10^{5}$ subsets per second on the
-eight-core CPU, so each full three-band search of 2.8 million subsets took
-about 8 seconds (Table~\ref{tab:timing}).
-
-\begin{table}[t]
-\centering
-\caption{Measured exact-search compute time on the test PC, summed over all
-chunks, pooled over four three-band searches (all scenes and the three
-folds).}
-\label{tab:timing}
-\input{generated/timing_table}
-\end{table}
-
-
-\subsection{RQ1: Exact optima and the Landsat gap}
-%RQ1-TEXT
-\emph{Preliminary, on the all-scene statistics before the label screen.} The
-best three EMIT bands are \bestBands\nm{} (Table~\ref{tab:prelim}): one
-on the yellow edge of the visible, one in the red and one in the near infrared.
-The red and near-infrared bands fall in or next to OLI's red (630--680\nm) and
-NIR (845--885\nm) bands, while 589\nm{} lies just beyond the long edge of OLI's
-green band (525--600\nm). The best three simulated OLI bands reach a
-worst-case JM of \oliJM, \oliGap{} below the EMIT optimum of
-\bestJM\ifgenerated{sensors_table}{ (Table~\ref{tab:sensors})}.
-\todo{check the band descriptions against the screened final run.}
+The best three simulated OLI bands, green, red and near infrared, reach a
+worst-case JM of \oliJM, \oliGap{} below the EMIT optimum
+\ifgenerated{sensors_table}{(Table~\ref{tab:sensors})}. Landsat Next does
+better: its best three bands, yellow, red and red edge~1, reach 0.94, 15\%
+below the optimum. Per fold the OLI gap ranges from 12 to 44\% and the Landsat
+Next gap from 7 to 21\%. Neither sensor's best triple uses a shortwave-infrared
+band, although OLI's SWIR2 band (2100--2300\nm) spans both of the optimum's
+2.2\um{} bands. One reading is that the optimum gains from two narrow bands
+30\nm{} apart, which resolve the shape of the 2.2\um{} absorption, and that a
+single 200\nm-wide band averages that shape away.
 
 \IfFileExists{generated/sensors_table.tex}{
 \begin{table}[t]
@@ -578,20 +574,40 @@ the EMIT optimum searched on the same statistics.}
 \input{generated/sensors_table}
 \end{table}}{}
 
-\todo{One sentence each on the Landsat Next gap and on whether keeping the
-cirrus window changes the optimum, from the final run.}
+Keeping the 1.35--1.42\um{} window as candidates leaves the optimum unchanged
+(1737, 2182 and 2212\nm, JM 1.105). OLI's best triple then includes its
+cirrus band, which raises it to 0.87, still 21\% below.
+
+Because bands at the edge of a water-vapour window respond to the amount of
+water vapour in the air, which varies between scenes, we repeated the search
+with every candidate within a margin of either window removed
+(\texttt{scripts/window\_margin\_test.py}). A 50\nm{} margin leaves the
+optimum unchanged. A 100\nm{} margin removes 1737\nm{} and its neighbours, and
+the optimum becomes 1581, 2205 and 2419\nm{} with a worst-case JM of 1.02, 8\%
+lower. The 2.2\um{} band and the shortwave-infrared character of the optimum
+are therefore robust, while the band at the window's edge adds about 8\%.
 
 \subsection{RQ2: Heuristics versus the exact optimum}
 %RQ2-TEXT
-\todo{Optimality gap of each heuristic at $k=3$ and spread over seeds, from
-the heuristics table of the screened final run.}
+Simulated annealing and the genetic algorithm both recover the exact optimum
+(Table~\ref{tab:heuristics}, Figure~\ref{fig:heuristics}). The best run of
+each reaches 1.105, as does the median of the 30 annealing chains; the
+genetic algorithm's median is 1.101. Each run takes 1--2\,s, against 8\,s for
+the exhaustive search, so at $k=3$ their value is as a check that they find
+the optimum, not as a speed-up. Forward selection and its floating variant pick
+the same subset, 25\% below the optimum: no removal step ever improved on the
+greedy additions. mRMR (46\% below) and group lasso (51\% below) do worst.
+Neither maximises the worst-case score. mRMR trades a band's own separability
+for low correlation with the bands already chosen, and group lasso minimises
+the average classification loss, which a band set can reduce by separating the
+many easy pairs while leaving the hardest pair confused.
 
 \IfFileExists{generated/heuristics_table.tex}{
 \begin{table}[t]
 \centering
-\caption{Preliminary heuristic results on the all-scene statistics. Best and
+\caption{Heuristic three-band selections on the all-scene statistics. Best and
 median over 30 seeds for SA and GA; gap of the best run against the exact
-optimum where it is known.}
+optimum.}
 \label{tab:heuristics}
 \small
 \input{generated/heuristics_table}
@@ -601,18 +617,36 @@ optimum where it is known.}
 \begin{figure}[t]
 \centering
 \includegraphics[width=0.8\textwidth]{heuristics}
-\caption{Preliminary worst-case JM reached by each heuristic (boxes: spread
-over 30 seeds; dots: best run) and the exact optimum (stars).}
+\caption{Worst-case JM reached by each heuristic at $k=3$ (boxes: spread
+over 30 seeds; dots: best run) and the exact optimum (star).}
 \label{fig:heuristics}
 \end{figure}}{}
 
 \subsection{RQ3: Learned band designs}
-%RQ3-TEXT
+
+In every fold the learned design places one band at 1.03--1.17\um, on the
+near-infrared plateau between the liquid-water absorptions at 0.98 and
+1.2\um, and one at 2.04--2.18\um, the region the exact search also favours
+(Table~\ref{tab:differentiable}). The third band sits at 381\nm{} in every fold,
+with a FWHM of 76--153\nm. That is the lower limit of the centre
+parameterisation, where the sigmoid saturates, so we read it as the optimiser
+pinning a band to the boundary rather than as a physical optimum.
+
+The learned designs classify slightly better than the exact bands: the held-out
+macro-F1 of the chosen designs is 0.63--0.66 (mean 0.65), against 0.62 for the
+multilayer perceptron on each fold's exact three bands
+(Section~\ref{sec:classifiers}). Their worst-case JM on the fold statistics is
+only 0.30--0.75, however, below every exact optimum (0.96--1.23). Trained on
+cross-entropy, they optimise average classification and give up the hardest
+pair, as group lasso does. The random starts also disagree: across the nine
+starts held-out macro-F1 ranges from 0.52 to 0.74, and in folds~0 and~1 the
+start with the lowest training loss is not the one with the best held-out
+score.
 
 \IfFileExists{generated/differentiable_table.tex}{
 \begin{table}[t]
 \centering
-\caption{Preliminary learned three-band designs: for each fold, the random start
+\caption{Learned three-band designs: for each fold, the random start
 with the lowest training loss, its macro-F1 on the held-out scenes, and the
 worst-case JM of its bands on the fold's statistics.}
 \label{tab:differentiable}
@@ -626,8 +660,26 @@ Figure~\ref{fig:benchmark} give the scoring throughput of the three-band search
 on the CPU with 1 to 16 threads, measured with the benchmark
 script on statistics of the real size; for each device the best of three batch
 sizes is shown.}
-\todo{One or two sentences on the speed-up and parallel efficiency,
-from the benchmark step of \texttt{run\_all.py}.}
+Throughput rises from $3.8\times10^{5}$ subsets per second with one thread to
+$5.5\times10^{5}$ with two, a 1.4-fold speed-up, and then stays flat up to 16
+threads, so parallel efficiency falls from 71\% at two threads to 9\% at
+sixteen. At every thread count the smallest batch tested (25{,}000 subsets)
+was the fastest, and batches of 400{,}000 were 30--40\% slower. This points to
+memory bandwidth rather than arithmetic as the limit: each step of the unrolled
+factorisation streams through tensors that span the whole batch and all class
+pairs, and smaller batches keep more of them in cache. The searches in
+Table~\ref{tab:timing} used the default batch of $10^5$ and averaged
+$3.4\times10^{5}$ subsets per second, about 8\,s per full three-band search;
+at eight threads, batches of 25{,}000 would have been about 40\% faster.
+
+\begin{table}[t]
+\centering
+\caption{Measured exact-search compute time, summed over all chunks with eight
+threads: the four main three-band searches (all scenes and the three folds,
+$n=256$) and the cirrus sensitivity search ($n=265$).}
+\label{tab:timing}
+\input{generated/timing_table}
+\end{table}
 
 \IfFileExists{generated/benchmark_table.tex}{
 \begin{table}[t]
@@ -650,12 +702,31 @@ scaling from one thread). The CPU has 8 cores and 16 hardware threads.}
 \end{figure}}{}
 
 \subsection{Classifier evaluation}
-%CLASSIFIER-TEXT
+\label{sec:classifiers}
+
+On held-out scenes each fold's own exact three bands reach a macro-F1 of 0.59
+to 0.62, depending on the classifier, against 0.62 to 0.68 for all seven OLI
+bands and 0.67 to 0.73 for all 256 candidates (Table~\ref{tab:classifiers}).
+OLI uses more than twice as many bands, so this is not a like-for-like
+comparison, and the spread over folds (standard deviations up to 0.11) is as
+large as most of the differences.
+
+Per class (Table~\ref{tab:perclass}), the exact bands separate water (F1
+0.95) and ice cloud (0.85) well, but liquid cloud reaches only 0.65, against
+0.99 with OLI's bands. Sand and bare soil are poorly recognised with every band
+set. Sand reaches an F1 of 0.09 with the exact bands and 0.00 even with all 256
+candidates, and bare soil about 0.4. Each fold holds out one of the three sand
+scenes, so this says that two sand seas do not represent a third, a limit of
+the scenes rather than of any band choice. The filter score cannot see this.
+It is computed from training-scene statistics, in which bare soil and sand are
+nearly as separable as the limiting pair (JM 1.14 against 1.10 on all
+scenes). What fails is the transfer of sand to an unseen desert, which no
+choice of bands repairs.
 
 \IfFileExists{generated/classifier_table.tex}{
 \begin{table}[t]
 \centering
-\caption{Preliminary macro-F1 on held-out scenes (mean $\pm$ standard
+\caption{Macro-F1 on held-out scenes (mean $\pm$ standard
 deviation over the three folds). Exact subsets are each fold's own selection;
 OLI is the seven simulated reflective bands; ``all'' uses every candidate band.}
 \label{tab:classifiers}
@@ -672,29 +743,47 @@ folds whose held-out scenes contain the class.}
 \input{generated/per_class_table}
 \end{table}}{}
 
-\todo{Per-class F1\ifgenerated{per_class_table}{ (Table~\ref{tab:perclass})}, focusing on liquid versus ice
-cloud and urban versus soil and sand.}
 
 % ---------------------------------------------------------------------------
 \section{Discussion}
 
-\paragraph{Physical interpretation (preliminary).} The all-scene selections sit
-on familiar spectral features. The 649\nm{} band lies in the red chlorophyll
-absorption and 895\nm{} on the near-infrared leaf plateau, the pair behind
-NDVI. The 589\nm{} band sits on the steep visible slope where soils and sand,
-coloured by iron oxides, brighten towards the red while vegetation darkens past
-its green peak, so it helps separate the bare and built surfaces from each
-other and from vegetation. No shortwave-infrared band is chosen. This agrees
-with the finding that the cloud classes are never the limiting pair: the worst
-case is decided among vegetation, urban, bare soil and water, which visible and
-near-infrared bands separate. One fold instead chooses 1059, 1730 and 2204\nm{} at $k=3$, the last
-on the clay hydroxyl absorption near 2.2\um. The disagreement between folds
-shows that the worst-case optimum depends on which scenes supply the surface
-classes. Whether it persists after the label screen is the main question for the
-final runs.
+\paragraph{Physical interpretation.} The optimum is decided by urban versus
+bare soil, two classes that look alike in the visible and near infrared, and it
+spends all three bands in the shortwave infrared. The two bands near 2.2\um{}
+(2182 and 2212\nm{} on all scenes, 2041--2212\nm{} in the folds) lie on the
+Al--OH absorption of clay minerals, whose depth and shape differ between soils,
+sand and many building materials. Two narrow bands 30\nm{} apart measure that
+shape rather than overall brightness, which may be why a single wide band such
+as OLI's SWIR2 does less well. The band at 1.74--1.80\um{} sits on the
+shortwave-infrared shoulder, where surfaces are bright and vegetation water
+absorbs weakly, but it also borders the 1.8--1.95\um{} water-vapour window.
+The margin test shows that about 8\% of the optimum's score depends on bands
+that close to the window, which may partly reflect scene-to-scene differences
+in water vapour rather than the surface. Without them the search moves that
+band to 1.58\um, inside OLI's SWIR1 band, and adds one at 2.42\um, so the
+preference for the shortwave infrared does not depend on the window.
 
-\todo{Revisit after the final runs; agreement between filter and wrapper
-rankings; stability across folds.}
+None of the selected bands is a visible band, although Landsat's best triples
+are. The worst-case objective explains the difference. Visible and
+near-infrared bands separate most pairs well, as the classifiers' high scores
+for water and clouds with OLI show, but they leave urban and bare soil close,
+and the worst-case score counts only that pair.
+
+\paragraph{Filter versus wrapper.} The filter score and the classifiers rank
+band sets differently. The exact optimum maximises the hardest pair, while
+group lasso, the learned designs and the classifiers reward average accuracy.
+The learned bands fall far below the optimum on the worst-case score
+(worst-case JM 0.30--0.75), yet they classify held-out scenes slightly better
+than the exact bands; group lasso, 51\% below on the worst case, optimises the
+same kind of objective. Which objective is right
+depends on the use: a sensor that must never confuse two classes calls for the
+worst case, and a general mapping sensor for average accuracy.
+
+\paragraph{Stability.} Before the label screen the three folds chose different
+optima; after it the first band falls within 60\nm{} (1737--1796\nm), the
+middle band between 2041 and 2182\nm, and the last within 15\nm{}
+(2197--2212\nm). Label noise, not scene
+diversity, was the main source of the earlier instability.
 
 \paragraph{Limitations.}\label{sec:limitations} WorldCover was mapped at 10\,m and in a different year
 from some scenes, so labels carry noise despite the purity rule. TOA
@@ -710,19 +799,38 @@ this circularity, and no independent cloud-phase product was used to check
 the labels. Simulated OLI and Landsat Next bands are Gaussians fitted to the
 published band edges, not the measured relative spectral responses, so the
 sensor gaps carry a small simulation error. The learned designs avoid only the
-two strong water-vapour windows, not weaker absorption features. Finally, the
-exact search covers three-band sensors only; whether the same features are
-chosen at four or more bands is left open.
+two strong water-vapour windows, not weaker absorption features, and their
+centre parameterisation lets a band settle at the edge of EMIT's range, as one
+does at 381\nm{} in every fold. About 8\% of the optimum's score comes from a
+band beside a water-vapour window and may reflect atmospheric differences
+between scenes. Sand does not transfer between deserts in held-out
+classification with any band set, so the sand class rests on three scenes that
+do not represent one another. The spectral label screen ties the water and
+vegetation labels to the 0.65, 0.86 and 1.65\um{} reflectance; the selected
+bands avoid those wavelengths, but the screen still shapes which pixels define
+the two classes. Finally, the exact search covers three-band sensors only;
+whether the same features are chosen at four or more bands is left open.
 
 % ---------------------------------------------------------------------------
 \section{Conclusion}
-With three bands, the exact optimum of the worst-case separability score over
-seven surface and cloud classes lies at \bestBands\nm, on the red chlorophyll
-absorption, the near-infrared leaf plateau and the yellow edge of the visible.
-Landsat OLI's best three bands come within \oliGap{} of it, so Landsat's
-heritage bands are close to optimal for this task (RQ1).
-\todo{RQ2: whether the heuristics reach the three-band optimum. RQ3: where the
-learned bands go. RQ4: how throughput scales with CPU threads.}
+With three bands and screened labels, the exact optimum of the worst-case
+separability score over seven surface and cloud classes lies at \bestBands\nm,
+all in the shortwave infrared, and every scene-based fold selects the same
+pattern. The hardest pair, urban versus bare soil, decides it. Landsat OLI's
+best three bands fall \oliGap{} short and Landsat Next's 15\%, so for a sensor
+that must keep every pair apart, the heritage visible and near-infrared bands
+are not the best choice. The optimum's 2.2\um{} band is robust, while about
+8\% of its score depends on a band beside a water-vapour window (RQ1).
+Simulated annealing and a genetic algorithm recover the exact optimum in
+seconds, whereas greedy forward selection falls 25\% short and mRMR and the
+classifier-driven group lasso about half (RQ2). Learned bands converge
+near 1.1 and 2.1\um, plus one pinned at the edge of the range; they classify
+held-out scenes slightly better than the exact bands but separate the hardest
+pair much worse, because they optimise average rather than worst-case
+performance (RQ3). On the eight-core CPU, the exhaustive search gains only
+1.4-fold from extra threads and runs fastest with small batches, which points
+to memory bandwidth as the limit; a full three-band search takes about 8\,s
+(RQ4).
 
 \bibliographystyle{plainnat}
 \bibliography{refs}
