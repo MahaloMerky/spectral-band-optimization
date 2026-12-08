@@ -547,14 +547,20 @@ def headline_macros(results_rows, results_dir, k):
 
 
 def commit_hash():
-    """Return the short hash of the checked-out commit, marked if there are local changes."""
+    """Return the short hash of the checked-out commit, marked if there are local changes.
+
+    This script's own outputs are left out of the check: regenerating a figure
+    changes its bytes (matplotlib embeds a timestamp) even when nothing else did.
+    """
     import subprocess
 
     try:
         commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, check=True,
                                 capture_output=True, text=True).stdout.strip()
-        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
-                               check=True, capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no", "--", ".",
+             ":(exclude)paper/figures", ":(exclude)paper/generated"],
+            cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
     return commit + ("+local changes" if dirty else "")
