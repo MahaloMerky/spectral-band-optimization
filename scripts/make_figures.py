@@ -274,12 +274,16 @@ def selected_bands(table, results_dir, stats_names, ks, out):
     return rows
 
 
-def timing(results_dir, out, n_bands):
+def timing(results_dir, out, n_bands, ks):
     logs = sorted(results_dir.glob("exact_*/timings.csv"))
     if not logs:
         print("  no timing logs; skipped")
         return []
-    summaries = summarize_search_log([row for log in logs for row in read_rows(log)])
+    summaries = [s for s in summarize_search_log([row for log in logs for row in read_rows(log)])
+                 if s["k"] in ks]
+    if not summaries:
+        print("  no timings for the reported k; skipped")
+        return []
     pyplot = plt()
     fig, ax = pyplot.subplots(figsize=(4.2, 2.8))
     measured = {}
@@ -308,8 +312,9 @@ def timing(results_dir, out, n_bands):
 
 
 def read_csv(path):
+    """Return a CSV file's rows as dicts, or an empty list if it does not exist."""
     if not path.exists():
-        return None
+        return []
     with path.open() as file:
         return list(csv.DictReader(file))
 
@@ -317,8 +322,8 @@ def read_csv(path):
 METHOD_COLOURS = {"SFS": "#8d6e63", "SFFS": "#6d4c41", "mRMR": "#9e9e9e", "GL": "#fb8c00", "SA": "#1e88e5", "GA": "#43a047"}
 
 
-def heuristics_figure(results_dir, out):
-    rows = read_csv(results_dir / "heuristics_all.csv")
+def heuristics_figure(results_dir, out, ks):
+    rows = [r for r in read_csv(results_dir / "heuristics_all.csv") if int(r["k"]) in ks]
     if not rows:
         print("  no heuristics_all.csv; skipped")
         return None
@@ -349,9 +354,12 @@ def heuristics_figure(results_dir, out):
     return rows
 
 
-def method_tables(results_dir, generated):
-    """Write the heuristics, OLI, classifier and differentiable tables when their results exist."""
-    rows = read_csv(results_dir / "heuristics_all.csv")
+def method_tables(results_dir, generated, ks):
+    """Write the heuristics, OLI, classifier and differentiable tables when their results exist.
+
+    Only band counts in ks are reported.
+    """
+    rows = [r for r in read_csv(results_dir / "heuristics_all.csv") if int(r["k"]) in ks]
     if rows:
         lines = [r"\begin{tabular}{rlrrrr}", r"\toprule",
                  r"$k$ & Method & Best JM & Median JM & Gap of best & Time/run (s) \\", r"\midrule"]
@@ -369,19 +377,11 @@ def method_tables(results_dir, generated):
         lines += [r"\bottomrule", r"\end{tabular}"]
         (generated / "heuristics_table.tex").write_text("\n".join(lines) + "\n")
 
-    rows = read_csv(results_dir / "sensors_all.csv")
-    if rows:
-        lines = [r"\begin{tabular}{rlrrr}", r"\toprule",
-                 r"$k$ & Best OLI subset & OLI JM & EMIT optimum & Gap \\", r"\midrule"]
-        for r in rows:
-            emit_jm = f"{float(r['emit_min_jm']):.3f}" if r["emit_min_jm"] else "--"
-            gap = f"{float(r['gap']):.3f}" if r["gap"] else "--"
-            bands = latex_escape(r["oli_bands"].replace(" + ", ", "))
-            lines.append(f"{r['k']} & {bands} & {float(r['oli_min_jm']):.3f} & {emit_jm} & {gap} \\\\")
-        lines += [r"\bottomrule", r"\end{tabular}"]
-        (generated / "oli_table.tex").write_text("\n".join(lines) + "\n")
+    sensor_table(results_dir, generated, ks)
 
-    rows = read_csv(results_dir / "classifiers.csv")
+    # Exact feature sets are named "exact k=<k>"; other feature sets are always kept.
+    rows = [r for r in read_csv(results_dir / "classifiers.csv")
+            if not r["features"].startswith("exact k=") or int(r["features"].split("=")[1]) in ks]
     if rows:
         features = list(dict.fromkeys(r["features"] for r in rows))
         classifiers = list(dict.fromkeys(r["classifier"] for r in rows))
@@ -396,7 +396,7 @@ def method_tables(results_dir, generated):
         lines += [r"\bottomrule", r"\end{tabular}"]
         (generated / "classifier_table.tex").write_text("\n".join(lines) + "\n")
 
-    rows = read_csv(results_dir / "differentiable.csv")
+    rows = [r for r in read_csv(results_dir / "differentiable.csv") if int(r["k"]) in ks]
     if rows:
         lines = [r"\begin{tabular}{rrllrr}", r"\toprule",
                  r"Fold & $k$ & Centres (nm) & FWHM (nm) & Macro-F1 & Worst-case JM \\", r"\midrule"]
@@ -411,9 +411,157 @@ def method_tables(results_dir, generated):
         (generated / "differentiable_table.tex").write_text("\n".join(lines) + "\n")
 
 
+SENSOR_FILES = (
+    ("OLI", "sensors_all.csv"),
+    ("Landsat Next", "sensors_landsat_next_all.csv"),
+    (r"OLI with cirrus$^\dagger$", "sensors_cirrus_all.csv"),
+)
+
+
+def sensor_table(results_dir, generated, ks):
+    """Write the best real-sensor subsets against the EMIT optimum, one row per sensor and k."""
+    lines = [r"\begin{tabular}{lrlrrr}", r"\toprule",
+             r"Sensor & $k$ & Best subset & Sensor JM & EMIT optimum & Gap \\", r"\midrule"]
+    found = False
+    for label, name in SENSOR_FILES:
+        for r in read_csv(results_dir / name):
+            if int(r["k"]) not in ks:
+                continue
+            found = True
+            # Files written before the sensor columns were renamed use oli_* names.
+            bands = r.get("sensor_bands", r.get("oli_bands", ""))
+            jm = float(r.get("sensor_min_jm", r.get("oli_min_jm")))
+            emit_jm = f"{float(r['emit_min_jm']):.3f}" if r["emit_min_jm"] else "--"
+            gap = rf"{100 * float(r['gap']):.0f}\%" if r["gap"] else "--"
+            lines.append(f"{label} & {r['k']} & {latex_escape(bands.replace(' + ', ', '))} & "
+                         f"{jm:.3f} & {emit_jm} & {gap} \\\\")
+    if found:
+        lines += [r"\bottomrule", r"\end{tabular}"]
+        (generated / "sensors_table.tex").write_text("\n".join(lines) + "\n")
+
+
+def per_class_table(results_dir, generated, ks, classifier="RF"):
+    """Write per-class F1 on held-out scenes for one classifier, mean over folds."""
+    rows = [r for r in read_csv(results_dir / "classifiers.csv")
+            if r["classifier"] == classifier
+            and (not r["features"].startswith("exact k=") or int(r["features"].split("=")[1]) in ks)]
+    if not rows:
+        return
+    features = list(dict.fromkeys(r["features"] for r in rows))
+    lines = [r"\begin{tabular}{l" + "r" * len(CLASSES) + "}", r"\toprule",
+             "Features & " + " & ".join(r"\rotatebox{70}{" + CLASS_NAMES[c] + "}" for c in CLASSES)
+             + r" \\", r"\midrule"]
+    for feature in features:
+        cells = []
+        for c in CLASSES:
+            # A fold whose held-out scenes lack a class has no F1 for it.
+            values = [float(r[f"f1_{c}"]) for r in rows if r["features"] == feature and r.get(f"f1_{c}")]
+            cells.append(f"{np.mean(values):.2f}" if values else "--")
+        lines.append(latex_escape(feature) + " & " + " & ".join(cells) + r" \\")
+    lines += [r"\bottomrule", r"\end{tabular}"]
+    (generated / "per_class_table.tex").write_text("\n".join(lines) + "\n")
+
+
+def _threads(device):
+    """Return the CPU thread count in a device description, or None for a GPU."""
+    import re
+
+    match = re.fullmatch(r"CPU, (\d+) threads?", device)
+    return int(match.group(1)) if match else None
+
+
+def benchmark_outputs(results_dir, figures, generated, ks):
+    """Write the RQ4 throughput table and thread-scaling figure from benchmark.csv.
+
+    For each device and k, the best rate over batch sizes is reported. Speed-up
+    is against one CPU thread; parallel efficiency is speed-up per thread.
+    """
+    rows = [r for r in read_csv(results_dir / "benchmark.csv") if int(r["k"]) in ks]
+    if not rows:
+        print("  no benchmark.csv; skipped")
+        return
+    best = {}
+    for r in rows:
+        key = (int(r["k"]), r["device"])
+        if key not in best or float(r["subsets_per_s"]) > float(best[key]["subsets_per_s"]):
+            best[key] = r
+    lines = [r"\begin{tabular}{rlrrrr}", r"\toprule",
+             r"$k$ & Device & Subsets/s & Speed-up & Efficiency & Full search \\", r"\midrule"]
+    pyplot = plt()
+    fig, ax = pyplot.subplots(figsize=(4.2, 2.8))
+    for k in sorted({key[0] for key in best}):
+        entries = {device: r for (kk, device), r in best.items() if kk == k}
+        one = next((r for d, r in entries.items() if _threads(d) == 1), None)
+        base = float(one["subsets_per_s"]) if one else None
+        cpu = sorted((_threads(d), r) for d, r in entries.items() if _threads(d))
+        gpus = sorted((d, r) for d, r in entries.items() if not _threads(d))
+        for device, r in [(r["device"], r) for _, r in cpu] + gpus:
+            rate = float(r["subsets_per_s"])
+            threads = _threads(device)
+            speedup = f"{rate / base:.1f}" if base else "--"
+            efficiency = f"{rate / base / threads:.0%}".replace("%", r"\%") if base and threads else "--"
+            seconds = float(r["projected_seconds"])
+            full = f"{seconds:.1f} s" if seconds < 120 else f"{seconds / 60:.1f} min"
+            lines.append(f"{k} & {latex_escape(device)} & {rate:,.0f} & {speedup} & {efficiency} & {full} \\\\")
+        if cpu:
+            ax.plot([t for t, _ in cpu], [float(r["subsets_per_s"]) for _, r in cpu], "o-",
+                    label=f"CPU, k={k}")
+            if base:
+                ax.plot([t for t, _ in cpu], [base * t for t, _ in cpu], ":", color="#b0bec5",
+                        label="ideal scaling" if k == min(ks) else None)
+        for device, r in gpus:
+            ax.axhline(float(r["subsets_per_s"]), ls="--", color="#d81b60", lw=1,
+                       label=f"{device}, k={k}")
+        lines.append(r"\addlinespace")
+    lines[-1:] = [r"\bottomrule", r"\end{tabular}"]
+    (generated / "benchmark_table.tex").write_text("\n".join(lines) + "\n")
+    ax.set_xscale("log", base=2)
+    ax.set_yscale("log")
+    ax.set_xlabel("CPU threads")
+    ax.set_ylabel("Subsets scored per second")
+    ax.legend(fontsize=6.5, frameon=False)
+    fig.savefig(figures / "benchmark.pdf")
+    pyplot.close(fig)
+
+
+def headline_macros(results_rows, results_dir, k):
+    """Return the RQ1 headline numbers for the smallest reported k, for the paper's text.
+
+    bestBands and bestJM describe the exact optimum on all scenes; oliJM and oliGap
+    the best OLI subset of the same size. Missing results give no macro, so the
+    paper's fallback shows instead.
+    """
+    macros = {}
+    best = next((sel for name, kk, sel in results_rows if name == "all" and kk == k), None)
+    if best:
+        bands = [f"{w:.0f}" for w in best["wavelengths"]]
+        macros["bestBands"] = ", ".join(bands[:-1]) + " and " + bands[-1] if len(bands) > 1 else bands[0]
+        macros["bestJM"] = f"{best['min_jm']:.2f}"
+    oli = next((r for r in read_csv(results_dir / "sensors_all.csv") if int(r["k"]) == k), None)
+    if oli:
+        macros["oliJM"] = f"{float(oli.get('sensor_min_jm', oli.get('oli_min_jm'))):.2f}"
+        if oli["gap"]:
+            macros["oliGap"] = f"{100 * float(oli['gap']):.0f}\\%"
+    return macros
+
+
+def commit_hash():
+    """Return the short hash of the checked-out commit, marked if there are local changes."""
+    import subprocess
+
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, check=True,
+                                capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT,
+                               check=True, capture_output=True, text=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return commit + ("+local changes" if dirty else "")
+
+
 # ----------------------------------------------------------------- tables
 
-def write_tables(scenes, table, results_rows, timings, n_bands, generated):
+def write_tables(scenes, table, results_rows, timings, n_bands, generated, ks, results_dir):
     counts = {}
     for scene_id, label in zip(table["scene_ids"], table["labels"]):
         counts.setdefault(str(scene_id), np.zeros(len(CLASSES), int))[label] += 1
@@ -434,11 +582,9 @@ def write_tables(scenes, table, results_rows, timings, n_bands, generated):
     (generated / "scenes_table.tex").write_text("\n".join(lines) + "\n")
 
     lines = [r"\begin{tabular}{rrl}", r"\toprule", r"$k$ & $\binom{n}{k}$ & Approach \\", r"\midrule"]
-    approach = {3: "Exact", 4: "Exact", 5: "Exact, chunked and resumable (GPU)", 6: "Stretch goal",
-                10: "Heuristics only"}
-    for k in (3, 4, 5, 6, 10):
+    for k in sorted(set(ks) | {3, 4, 5, 6, 10}):
         mantissa, exponent = f"{math.comb(n_bands, k):.1e}".split("e")
-        lines.append(f"{k} & ${mantissa}\\times10^{{{int(exponent)}}}$ & {approach[k]} \\\\")
+        lines.append(f"{k} & ${mantissa}\\times10^{{{int(exponent)}}}$ & {'Exact' if k in ks else 'Not searched'} \\\\")
     lines += [r"\bottomrule", r"\end{tabular}"]
     (generated / "search_space.tex").write_text("\n".join(lines) + "\n")
 
@@ -461,6 +607,8 @@ def write_tables(scenes, table, results_rows, timings, n_bands, generated):
     macros = {
         "nCandidates": n_bands, "nScenes": len(scenes), "nPixels": f"{len(table['labels']):,}",
         "nBandsEMIT": len(table["wavelengths_nm"]),
+        "commitHash": latex_escape(commit_hash()),
+        **headline_macros(results_rows, results_dir, min(ks)),
     }
     (generated / "numbers.tex").write_text(
         "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in macros.items()))
@@ -473,6 +621,8 @@ def main():
     parser.add_argument("--stats-dir", type=Path, required=True)
     parser.add_argument("--results-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, default=ROOT / "paper")
+    parser.add_argument("--k", type=int, nargs="+", default=[3],
+                        help="Band counts to report in the paper (default: 3)")
     args = parser.parse_args()
 
     figures, generated = args.out / "figures", args.out / "generated"
@@ -488,11 +638,13 @@ def main():
     print("class spectra");    class_spectra(table, figures)
     print("cloud phase");      cloud_phase(config, scenes, table, figures)
     print("label quality");    label_quality(table, figures)
-    print("selected bands");   rows = selected_bands(table, args.results_dir, stats_names, (3, 4), figures)
-    print("timing");           summaries = timing(args.results_dir, figures, n_bands)
-    print("heuristics");       heuristics_figure(args.results_dir, figures)
-    print("tables");           write_tables(scenes, table, rows, summaries, n_bands, generated)
-    method_tables(args.results_dir, generated)
+    print("selected bands");   rows = selected_bands(table, args.results_dir, stats_names, args.k, figures)
+    print("timing");           summaries = timing(args.results_dir, figures, n_bands, args.k)
+    print("heuristics");       heuristics_figure(args.results_dir, figures, args.k)
+    print("tables");           write_tables(scenes, table, rows, summaries, n_bands, generated, args.k, args.results_dir)
+    method_tables(args.results_dir, generated, args.k)
+    per_class_table(args.results_dir, generated, args.k)
+    print("benchmark");        benchmark_outputs(args.results_dir, figures, generated, args.k)
     print(f"Wrote figures to {figures} and tables to {generated}")
 
 

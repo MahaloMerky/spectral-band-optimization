@@ -2,7 +2,7 @@
 
 GGS 426 (Fall 2026) final project: exact, heuristic, and differentiable band
 selection for land-cover and cloud discrimination, using NASA EMIT hyperspectral
-imagery on a single workstation with an RTX 5080 GPU. See the [proposal](docs/GGS426_Final_Project_Proposal.pdf).
+imagery on a single desktop PC (CPU only). See the [proposal](docs/GGS426_Final_Project_Proposal.pdf).
 
 ## Research questions
 
@@ -11,8 +11,7 @@ imagery on a single workstation with an RTX 5080 GPU. See the [proposal](docs/GG
 2. **RQ2:** How close do heuristics come to the exact optimum, and how do they scale?
 3. **RQ3:** Where does gradient-based sensor design place band centres and widths,
    and is the placement physically interpretable?
-4. **RQ4:** How does throughput compare between the RTX 5080 GPU and the same PC's i9
-   CPU, and how does CPU throughput scale with threads?
+4. **RQ4:** How does exact-search throughput scale with CPU threads?
 
 ## Changes from the proposal
 
@@ -22,7 +21,7 @@ imagery on a single workstation with an RTX 5080 GPU. See the [proposal](docs/GG
 | Search score | Worst-case JM | Worst-case Bhattacharyya distance, reported as JM | Same ranking, without JM's rounding ties close to 2 |
 | Near-ties | Not specified | Subsets within 0.001 JM of the best are ranked by mean JM | Gives a defined choice among practically equal subsets |
 | Leakage | Spatial CV for evaluation | Class statistics and band selection also use training scenes only | Selecting bands with held-out scenes would inflate scores |
-| Computing | SLURM cluster job arrays | One workstation: Intel Core i9 with an RTX 5080 GPU | The cluster has no Python. Chunked, resumable runs replace job arrays |
+| Computing | SLURM cluster job arrays | One PC: Intel Core i9-9900K, CPU only | The cluster has no Python, and the GPU workstation was unavailable. Chunked, resumable runs replace job arrays |
 | OLI baseline | 7 bands | 7 bands in the main run, 8 with cirrus in a sensitivity run for k ≤ 4 | The main run removes the window holding OLI's cirrus band |
 | Ice-cloud samples | Polygon and L2A cloud flag | Polygon and the L2A cloud *or* cirrus flag (liquid still needs the cloud flag) | The cloud flag misses most ice anvils that are not very bright. The cirrus flag comes from the excluded 1.38 µm band |
 | Folds | 5 | 3 | Ice cloud is in only two scenes; with 3 folds every fold's training scenes keep all classes |
@@ -52,13 +51,11 @@ the DLLs bundled in the pip PyTorch wheel, and `import torch` fails with WinErro
 conda env create -f environment.yml
 conda activate bandopt
 pytest
-python -c "import torch; print(torch.cuda.is_available(), torch.version.cuda)"
 ```
 
-The last line should print `True 12.8` on the RTX 5080 PC. If it prints `False`, the
-CPU-only PyTorch build was installed; reinstall it with
-`pip install --force-reinstall torch --index-url https://download.pytorch.org/whl/cu128`.
-RTX 50-series GPUs need PyTorch 2.7 or later built for CUDA 12.8.
+All results in the paper were computed on the CPU. The scoring code also runs on an
+NVIDIA GPU: `environment.yml` installs a CUDA 12.8 build of PyTorch, which works on
+CPU-only PCs too, and `--device cuda` selects the GPU where one is available.
 
 After the environment works, record exact versions so runs are reproducible, and
 commit the result:
@@ -73,8 +70,7 @@ The benchmark uses random statistics of the planned size, so it needs no data. I
 prints subsets per second and the projected time of a full search for each k:
 
 ```bash
-python scripts/benchmark.py --device cuda   # RTX 5080
-python scripts/benchmark.py --device cpu    # i9, for the RQ4 comparison
+python scripts/benchmark.py --device cpu --threads 8 --k 3
 ```
 
 ## Downloading the data
@@ -217,7 +213,11 @@ python scripts/run_heuristics.py --stats data/processed/stats/stats_all.npz \
 
 # RQ1: simulated OLI bands, scored on the same statistics as the exact search
 python scripts/evaluate_sensors.py --stats data/processed/stats/stats_all.npz \
-    --exact-dir results/exact_all --out results/sensors_all.csv
+    --exact-dir results/exact_all --max-k 3 --out results/sensors_all.csv
+# Landsat Next, once configs/landsat_next_bands.csv holds the fact sheet's band edges
+python scripts/evaluate_sensors.py --stats data/processed/stats/stats_all.npz --sensor landsat-next \
+    --band-edges configs/landsat_next_bands.csv --exact-dir results/exact_all --max-k 3 \
+    --out results/sensors_landsat_next_all.csv
 
 # Wrapper check: LDA, random forest and MLP on held-out scenes, per fold
 python scripts/evaluate_classifiers.py --pixels data/processed/pixels.npz \
@@ -228,37 +228,36 @@ python scripts/train_differentiable.py --pixels data/processed/pixels.npz \
     --stats-dir data/processed/stats --k 3 4 5 --seeds 3 --out results/differentiable.csv
 ```
 
-OLI bands are Gaussians on the published band edges, not the official spectral
-responses (yet). The learned-band absorption penalty uses a proxy that is 1 inside
+OLI and Landsat Next bands are Gaussians on the published band edges, not the
+official spectral responses; bands the candidates cannot cover (thermal, or inside a
+removed water-vapour window) are skipped and listed. The learned-band absorption penalty uses a proxy that is 1 inside
 the water-vapour windows. `build_pixel_table.py --screen-water 0.05
 --screen-vegetation 0.4` optionally drops water pixels bright at 1.65 µm and
 vegetation pixels with low NDVI.
 
-## Running everything on the GPU workstation
+## Running everything
 
-The raw EMIT data and the pixel table are built on the data PC; the searches and
-experiments run on the RTX 5080 workstation. Only the processed folder moves
-(about 120 MB):
-
-1. On the data PC, finish the inputs: review the cloud polygons, then build the
-   screened table and statistics (or reuse `D:\bandopt-data\screened\processed`):
+1. Finish the inputs: review the cloud polygons, then build the screened table and
+   statistics (or reuse `D:\bandopt-data\screened\processed`):
    ```bash
    python scripts/build_pixel_table.py --config configs/scenes.toml \
        --out D:/bandopt-data/screened/processed/pixels.npz --screen-water 0.05 --screen-vegetation 0.4
    python scripts/compute_stats.py --pixels D:/bandopt-data/screened/processed/pixels.npz \
        --out D:/bandopt-data/screened/processed/stats --folds 3
    ```
-2. Copy `<data>/processed/` (`pixels.npz` and `stats/`) to the workstation.
-3. On the workstation: `git pull`, then `conda env update -f environment.yml --prune`
-   (or `conda env create` the first time), and check that PyTorch sees the GPU.
-4. Run every step, which resumes if interrupted:
+2. Run every step, which resumes if interrupted:
    ```bash
-   python scripts/run_all.py --data <data> --device cuda
+   python scripts/run_all.py --data D:/bandopt-data/screened --device cpu
    ```
-   This runs the exact searches (k = 3, 4 on all scenes and every fold; k = 5 on
-   fold0), the OLI comparison, the heuristics, the classifier check, the learned
-   bands, and `make_figures.py`. Commit `paper/figures` and `paper/generated` from
-   there, or copy `<data>/results/` back and rerun `make_figures.py`.
+   The paper reports three-band results, so by default this runs, all at k = 3:
+   the exact searches on all scenes and every fold, the OLI comparison (and
+   Landsat Next once `configs/landsat_next_bands.csv` is filled in from USGS Fact
+   Sheet 2024-3005), the cirrus sensitivity run, the heuristics, the classifier
+   check, the learned bands, the throughput benchmark for RQ4 (1, 2, 4, 8 and 16
+   CPU threads), and `make_figures.py`. Each three-band search takes seconds on
+   the CPU. Add `--k-every 3 4` to include four bands (about 13 minutes per
+   search on the i9-9900K).
+3. Commit `paper/figures` and `paper/generated`, then rebuild the PDF.
 
 ## Paper figures and tables
 

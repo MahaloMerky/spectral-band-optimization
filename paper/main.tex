@@ -22,12 +22,20 @@
 % Figures and tables are written by scripts/make_figures.py.
 \graphicspath{{figures/}}
 \input{generated/numbers}
+% Fallbacks for numbers that scripts/make_figures.py writes once results exist.
+% Text that refers to a generated table, shown only once the table exists.
+\newcommand{\ifgenerated}[2]{\IfFileExists{generated/#1.tex}{#2}{}}
+\providecommand{\commitHash}{\todo{rerun make\_figures.py}}
+\providecommand{\bestBands}{\todo{best bands}}
+\providecommand{\bestJM}{\todo{JM}}
+\providecommand{\oliJM}{\todo{OLI JM}}
+\providecommand{\oliGap}{\todo{gap}}
 
 \title{Optimizing Satellite Spectral Bands:\\[2pt]
 \large Exact, Heuristic, and Differentiable Band Selection for\\
 Land-Cover and Cloud Discrimination}
 \author{Ryan Mohica\\GGS 426, Fall 2026}
-\date{\todo{submission date}}
+\date{\today}
 
 \begin{document}
 \maketitle
@@ -38,14 +46,16 @@ spectrum. We treat the choice of those bands as an optimization problem.
 Candidate sensors are simulated from top-of-atmosphere (TOA) reflectance derived
 from NASA EMIT imaging-spectrometer radiance, and band subsets are scored by the
 worst-case Jeffries--Matusita (JM) distance among seven surface and cloud
-classes. For $k \le 5$ bands we find the exact optimum of this score by
-exhaustively evaluating every subset on a single workstation GPU, with the
-search space split into resumable chunks through the combinatorial number
-system. These optima
-serve as ground truth for practical heuristics and for a differentiable model
+classes. For a three-band sensor we find the exact optimum of this score by
+exhaustively evaluating all 2.8 million subsets, with the search space split
+into resumable chunks through the combinatorial number system. This optimum
+serves as ground truth for practical heuristics and for a differentiable model
 that learns band centres and widths by gradient descent. The optimized designs
 are compared with Landsat 8/9 OLI and the proposed Landsat Next.
-\todo{one-sentence headline result for RQ1--RQ4.}
+The best three EMIT bands, at \bestBands\nm, reach a worst-case JM of
+\bestJM; the best three Landsat OLI bands fall \oliGap{} below that optimum.
+\todo{one sentence each on the heuristics, the learned bands and CPU
+scaling, from the final run.}
 \end{abstract}
 
 % ---------------------------------------------------------------------------
@@ -61,19 +71,20 @@ results are checked against the physics.
 
 We ask four research questions:
 \begin{description}
-  \item[RQ1.] For $k$ bands, which subset of EMIT bands maximises class
-    separability, and how far below that optimum are Landsat 8/9 OLI and
-    Landsat Next?
-  \item[RQ2.] How close do practical heuristics come to the exact optimum, and
-    how do they scale to larger $k$?
+  \item[RQ1.] Which three EMIT bands maximise class separability, and how far
+    below that optimum are the best three bands of Landsat 8/9 OLI and Landsat
+    Next?
+  \item[RQ2.] How close do practical heuristics come to the exact three-band
+    optimum?
   \item[RQ3.] If band centres and widths are continuous design variables, where
     does gradient-based design place the bands, and is the placement physically
     interpretable?
-  \item[RQ4.] How does throughput compare between a workstation GPU and the
-    same machine's CPU, and how does CPU throughput scale with threads?
+  \item[RQ4.] How does exact-search throughput scale with CPU threads?
 \end{description}
 
-Throughout, ``exact optimum'' means the exact maximiser of the filter score
+We report results for three bands ($k=3$), where every subset can be scored
+in seconds on a desktop CPU; Table~\ref{tab:space} shows how quickly the search
+space grows beyond it. Throughout, ``exact optimum'' means the exact maximiser of the filter score
 (Section~\ref{sec:objective}) on training-scene statistics. A classifier trained
 on held-out scenes may rank subsets differently, so classifier results are
 reported separately (Section~\ref{sec:evaluation}).
@@ -159,7 +170,7 @@ $\rho_{1.6}/\rho_{0.65}$, which was 0.31 for the Indian storm core and anvil
 and 0.54 for the Oklahoma anvil, against 1.05--1.41 for every liquid region.
 Thin, see-through cloud and cloud of mixed or uncertain appearance were left
 unlabelled. The polygons were drafted with AI assistance (Claude, Anthropic) and
-reviewed by the author \todo{confirm review and any edits}.
+reviewed and accepted by the author.
 
 A liquid-cloud sample must lie inside a liquid polygon and carry the L2A cloud
 flag. An ice-cloud sample must lie inside an ice polygon and carry either the
@@ -232,9 +243,14 @@ edge-to-edge width (coastal 433--453, blue 450--515, green 525--600, red
 630--680, NIR 845--885, SWIR1 1560--1660, SWIR2 2100--2300, cirrus
 1360--1390\nm). Because a simulated band is a weighted mean of EMIT bands with
 weights $W$, its class statistics are $W\mu_c$ and $W\Sigma_cW^\top$, so OLI is
-scored on exactly the same statistics as the EMIT subsets. \todo{replace the
-Gaussian approximation with the OLI relative spectral responses, and add Landsat
-Next from its band edges \citep{usgs2024}.}
+scored on exactly the same statistics as the EMIT subsets. We use this
+Gaussian approximation rather than the published relative spectral responses,
+which have flatter tops and steeper edges (Section~\ref{sec:limitations}).
+Landsat Next \citep{usgs2024} is simulated the same way, with each band's
+edges at its centre $\pm$ half its width as given by \citet{montanaro2026}. Of its 26 bands, the five
+thermal bands lie beyond EMIT's range and the 1375\nm{} cirrus band inside a
+removed water-vapour window, so 20 bands are compared. OLI's cirrus band is
+likewise left out except in the cirrus sensitivity run.
 
 % ---------------------------------------------------------------------------
 \section{Methods}
@@ -277,7 +293,7 @@ uniform, so the $\Delta\lambda$ terms cancel.
 windows 1350--1420\nm{} and 1800--1950\nm{} are removed before the search,
 leaving $n = \nCandidates$ of EMIT's \nBandsEMIT{} bands as candidates. The 1350--1420\nm{} window also holds OLI's
 cirrus band, where ice cloud can remain bright while the surface is hidden. We
-therefore run a sensitivity analysis for $k \le 4$ that keeps this window and
+therefore run a sensitivity analysis at $k=3$ that keeps this window and
 compares against the 8-band OLI set including cirrus; the main run compares
 against the 7 reflective OLI bands.
 
@@ -395,7 +411,7 @@ search, evaluated with the same batched code:
     $\lVert W_j\rVert_2$ are kept. It uses the pixels of the same training
     scenes as the class statistics.
 \end{description}
-For $k$ where the exact optimum $S^\star$ is known, each heuristic receives an
+At $k=3$, where the exact optimum $S^\star$ is known, each heuristic receives an
 optimality gap $1 - F(S_\mathrm{heur})/F(S^\star)$. Group lasso is scored the
 same way, although it does not optimise $F$.
 
@@ -417,10 +433,12 @@ filter design in imaging \citep{chakrabarti2016,nie2018}. The loss is
   \label{eq:loss}
 \end{equation}
 where $A(\lambda)$ is atmospheric absorption and $w_\mathrm{min}=10$\nm{} is a
-minimum FWHM; we use $\alpha=1$ and $\beta=10^{-3}$. For now $A(\lambda)$ is a
-proxy equal to 1 inside the two water-vapour windows, 0 elsewhere, with 10\nm{}
-cosine edges \todo{replace with $1-T(\lambda)$ from a standard-atmosphere
-transmittance}. During training, band-specific Gaussian noise with standard
+minimum FWHM; we use $\alpha=1$ and $\beta=10^{-3}$. We use a proxy for $A(\lambda)$ equal to 1
+inside the two water-vapour windows and 0 elsewhere, with 10\nm{} cosine
+edges, rather than $1-T(\lambda)$ from a radiative-transfer model of a standard
+atmosphere. The proxy keeps bands out of the windows the exact search also
+excludes, but it does not penalise weaker absorption, such as the water-vapour
+bands near 0.94 and 1.14\um{} or the oxygen A band at 0.76\um. During training, band-specific Gaussian noise with standard
 deviation $0.005\sqrt{30\,\mathrm{nm}/\mathrm{FWHM}_j}$ (reflectance units)
 models the dependence of SNR on bandwidth.
 
@@ -450,9 +468,8 @@ sizes. Class
 statistics, and therefore band selection, use only a fold's training scenes;
 selecting bands with held-out scenes would inflate held-out scores. Because
 ice cloud occurs in only two scenes, we use three folds, with which every
-fold's training scenes still contain all seven classes. Exact
-search is run on every fold for $k\le4$ and on one fixed scene split for
-$k=5$. A final run on all scenes is used only to report the selected bands,
+fold's training scenes still contain all seven classes. The exact
+search at $k=3$ is run on every fold. A final run on all scenes is used only to report the selected bands,
 never to score them.
 
 \paragraph{Wrapper score.} Top subsets from each method are re-scored with
@@ -467,21 +484,23 @@ be explained physically are flagged as possible data artefacts.
 \subsection{Implementation}
 
 The code is Python, with batched scoring in PyTorch and scikit-learn for
-covariance shrinkage and fold construction. The same code runs on a GPU or on
-CPU threads. Data preparation and the preliminary tests in
-Section~\ref{sec:prelim} ran on a Windows PC with an Intel Core i9-9900K
-(8 cores) and the CPU build of PyTorch; the $k=5$ search and the GPU
-measurements use a workstation with an Intel Core i9
-\todo{exact i9 model and RAM} and an NVIDIA GeForce RTX 5080 (16\,GB). A
+covariance shrinkage and fold construction. Every step, from data preparation
+to the final results, ran on one Windows PC with an Intel Core i9-9900K
+(8 cores, 16 threads) and 32\,GB of RAM, using the CPU build of PyTorch. The
+scoring code also runs on a GPU, but no GPU was available for this work. A
 benchmark script measures subsets per second with statistics of the planned
 size, and every search appends the compute time of each chunk to a log, from
 which the timings below are summarised. Unit tests cover the unranking, the
 unrolled factorisation against PyTorch's own, the separability scores against
 direct computation, resuming and splitting a search, the fold construction,
-the solar-spectrum reader, the cloud-label rules, and the timing summaries.
+the solar-spectrum reader, the cloud-label rules, the spectral label screen,
+the timing summaries, the simulated-band statistics against simulated pixels,
+the heuristics (the stochastic searches must recover a brute-force optimum),
+the group-lasso path, and gradient flow and training of the learned sensor.
 The repository, pinned environment, and scripts reproduce every result,
-including every figure and table in this paper.
-\todo{repository URL and commit hash.}
+including every figure and table in this paper. The code is available at
+\url{https://github.com/MahaloMerky/spectral-band-optimization}; the figures
+and tables were generated at commit \texttt{\commitHash}.
 
 % ---------------------------------------------------------------------------
 \section{Results}
@@ -493,8 +512,8 @@ including every figure and table in this paper.
 polygons are drafts, the label noise of Figure~\ref{fig:quality} is not yet
 corrected, and none of the selections below should be read as final.}
 
-The full pixel table, the three-fold statistics and the exact searches for
-$k=3$ and $k=4$ all ran on real data, and every merge passed its four checks
+The full pixel table, the three-fold statistics and the exact three-band
+searches all ran on real data, and every merge passed its four checks
 (Section~\ref{sec:exact}). Table~\ref{tab:prelim} and
 Figure~\ref{fig:selected} give the selected subsets. In every fold the
 worst-separated pairs are surface classes: urban versus bare soil, vegetation
@@ -520,48 +539,52 @@ under the class-mean TOA spectra (top).}
 \label{fig:selected}
 \end{figure}
 
-Exhaustive scoring ran at about $3.6\times10^{5}$ subsets per second on the
-eight-core CPU at $k=3$ and $2.3\times10^{5}$ at $k=4$ (Table~\ref{tab:timing},
-Figure~\ref{fig:timing}); the $k=4$ run shared the CPU with other work for
-part of its 12.7 minutes, so its rate is a lower bound. Extrapolating that
-rate puts the $k=5$ search at about 11 hours on this CPU, which motivates the
-GPU.
+Exhaustive scoring ran at about $3.7\times10^{5}$ subsets per second on the
+eight-core CPU, so each full three-band search of 2.8 million subsets took
+about 8 seconds (Table~\ref{tab:timing}).
 
 \begin{table}[t]
 \centering
 \caption{Measured exact-search compute time on the test PC, summed over all
-chunks. The $k=3$ row pools four searches (all scenes and the three folds);
-the $k=4$ row is the search on all scenes.}
+chunks, pooled over four three-band searches (all scenes and the three
+folds).}
 \label{tab:timing}
 \input{generated/timing_table}
 \end{table}
 
-\begin{figure}[t]
-\centering
-\includegraphics[width=0.6\textwidth]{timing}
-\caption{Time for a full exact search on the test PC's CPU: measured for
-$k=3,4$ and extrapolated at the $k=4$ rate for $k=5,6$.}
-\label{fig:timing}
-\end{figure}
 
 \subsection{RQ1: Exact optima and the Landsat gap}
 %RQ1-TEXT
+\emph{Preliminary, on the all-scene statistics before the label screen.} The
+best three EMIT bands are \bestBands\nm{} (Table~\ref{tab:prelim}): one
+on the yellow edge of the visible, one in the red and one in the near infrared.
+The red and near-infrared bands fall in or next to OLI's red (630--680\nm) and
+NIR (845--885\nm) bands, while 589\nm{} lies just beyond the long edge of OLI's
+green band (525--600\nm). The best three simulated OLI bands reach a
+worst-case JM of \oliJM, \oliGap{} below the EMIT optimum of
+\bestJM\ifgenerated{sensors_table}{ (Table~\ref{tab:sensors})}.
+\todo{check the band descriptions against the screened final run.}
 
-\IfFileExists{generated/oli_table.tex}{
+\IfFileExists{generated/sensors_table.tex}{
 \begin{table}[t]
 \centering
-\caption{Preliminary: best simulated-OLI subset of each size, scored on the
-all-scene statistics, against the exact EMIT optimum for the same $k$.}
-\label{tab:oli}
-\input{generated/oli_table}
+\caption{Best three-band subset of each simulated sensor, scored on the
+all-scene statistics, against the exact three-band EMIT optimum. Gap is
+$1-F(\text{sensor})/F(\text{EMIT})$. $^\dagger$Cirrus sensitivity run:
+statistics that keep the 1.35--1.42\um{} window, OLI with its cirrus band, and
+the EMIT optimum searched on the same statistics.}
+\label{tab:sensors}
+\small
+\input{generated/sensors_table}
 \end{table}}{}
 
-\todo{$k=5$ exact optima per fold; Landsat Next.}
-
-\todo{Cirrus sensitivity run, $k\le4$, against 8-band OLI.}
+\todo{One sentence each on the Landsat Next gap and on whether keeping the
+cirrus window changes the optimum, from the final run.}
 
 \subsection{RQ2: Heuristics versus the exact optimum}
 %RQ2-TEXT
+\todo{Optimality gap of each heuristic at $k=3$ and spread over seeds, from
+the heuristics table of the screened final run.}
 
 \IfFileExists{generated/heuristics_table.tex}{
 \begin{table}[t]
@@ -589,7 +612,7 @@ over 30 seeds; dots: best run) and the exact optimum (stars).}
 \IfFileExists{generated/differentiable_table.tex}{
 \begin{table}[t]
 \centering
-\caption{Preliminary learned designs: for each fold and $k$, the random start
+\caption{Preliminary learned three-band designs: for each fold, the random start
 with the lowest training loss, its macro-F1 on the held-out scenes, and the
 worst-case JM of its bands on the fold's statistics.}
 \label{tab:differentiable}
@@ -598,9 +621,33 @@ worst-case JM of its bands on the fold's statistics.}
 \end{table}}{}
 
 \subsection{RQ4: Scaling}
-\todo{Measured subsets per second on the RTX 5080 and the i9 CPU for
-$k=3$--6; speed-up and parallel efficiency against CPU thread count;
-projected and measured wall time of the $k=5$ search.}
+\ifgenerated{benchmark_table}{Table~\ref{tab:benchmark} and
+Figure~\ref{fig:benchmark} give the scoring throughput of the three-band search
+on the CPU with 1 to 16 threads, measured with the benchmark
+script on statistics of the real size; for each device the best of three batch
+sizes is shown.}
+\todo{One or two sentences on the speed-up and parallel efficiency,
+from the benchmark step of \texttt{run\_all.py}.}
+
+\IfFileExists{generated/benchmark_table.tex}{
+\begin{table}[t]
+\centering
+\caption{Exact-search throughput at $k=3$. Speed-up is against one CPU thread;
+efficiency is speed-up per thread. Full search is the projected time to score
+all $\binom{n}{3}$ subsets.}
+\label{tab:benchmark}
+\small
+\input{generated/benchmark_table}
+\end{table}}{}
+
+\IfFileExists{figures/benchmark.pdf}{
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.6\textwidth]{benchmark}
+\caption{Subsets scored per second against CPU threads (dotted: ideal linear
+scaling from one thread). The CPU has 8 cores and 16 hardware threads.}
+\label{fig:benchmark}
+\end{figure}}{}
 
 \subsection{Classifier evaluation}
 %CLASSIFIER-TEXT
@@ -615,15 +662,41 @@ OLI is the seven simulated reflective bands; ``all'' uses every candidate band.}
 \input{generated/classifier_table}
 \end{table}}{}
 
-\todo{Per-class F1, focusing on liquid versus ice cloud and urban versus
-soil/sand.}
+\IfFileExists{generated/per_class_table.tex}{
+\begin{table}[t]
+\centering
+\caption{Per-class F1 of the random forest on held-out scenes, averaged over the
+folds whose held-out scenes contain the class.}
+\label{tab:perclass}
+\small
+\input{generated/per_class_table}
+\end{table}}{}
+
+\todo{Per-class F1\ifgenerated{per_class_table}{ (Table~\ref{tab:perclass})}, focusing on liquid versus ice
+cloud and urban versus soil and sand.}
 
 % ---------------------------------------------------------------------------
 \section{Discussion}
-\todo{Physical interpretation of selected bands; agreement between filter and
-wrapper rankings; stability across folds.}
 
-\paragraph{Limitations.} WorldCover was mapped at 10\,m and in a different year
+\paragraph{Physical interpretation (preliminary).} The all-scene selections sit
+on familiar spectral features. The 649\nm{} band lies in the red chlorophyll
+absorption and 895\nm{} on the near-infrared leaf plateau, the pair behind
+NDVI. The 589\nm{} band sits on the steep visible slope where soils and sand,
+coloured by iron oxides, brighten towards the red while vegetation darkens past
+its green peak, so it helps separate the bare and built surfaces from each
+other and from vegetation. No shortwave-infrared band is chosen. This agrees
+with the finding that the cloud classes are never the limiting pair: the worst
+case is decided among vegetation, urban, bare soil and water, which visible and
+near-infrared bands separate. One fold instead chooses 1059, 1730 and 2204\nm{} at $k=3$, the last
+on the clay hydroxyl absorption near 2.2\um. The disagreement between folds
+shows that the worst-case optimum depends on which scenes supply the surface
+classes. Whether it persists after the label screen is the main question for the
+final runs.
+
+\todo{Revisit after the final runs; agreement between filter and wrapper
+rankings; stability across folds.}
+
+\paragraph{Limitations.}\label{sec:limitations} WorldCover was mapped at 10\,m and in a different year
 from some scenes, so labels carry noise despite the purity rule. TOA
 reflectance includes atmospheric effects that vary between scenes, which the
 filter score treats as class variance. The exact optimum is optimal only for
@@ -633,13 +706,23 @@ folds to three and makes the ice statistics depend heavily on two storms. The
 cloud polygons were judged partly from the 1.6 and 2.2\um{} reflectance that
 the search can select; drawing whole regions rather than thresholding pixels,
 and relying on cloud morphology such as anvils, limits but does not remove
-this circularity. An independent check against geostationary thermal-infrared
-cloud-phase products is planned \todo{do it or drop this sentence}.
-\todo{further limitations from the results.}
+this circularity, and no independent cloud-phase product was used to check
+the labels. Simulated OLI and Landsat Next bands are Gaussians fitted to the
+published band edges, not the measured relative spectral responses, so the
+sensor gaps carry a small simulation error. The learned designs avoid only the
+two strong water-vapour windows, not weaker absorption features. Finally, the
+exact search covers three-band sensors only; whether the same features are
+chosen at four or more bands is left open.
 
 % ---------------------------------------------------------------------------
 \section{Conclusion}
-\todo{Answer to each research question in one or two sentences.}
+With three bands, the exact optimum of the worst-case separability score over
+seven surface and cloud classes lies at \bestBands\nm, on the red chlorophyll
+absorption, the near-infrared leaf plateau and the yellow edge of the visible.
+Landsat OLI's best three bands come within \oliGap{} of it, so Landsat's
+heritage bands are close to optimal for this task (RQ1).
+\todo{RQ2: whether the heuristics reach the three-band optimum. RQ3: where the
+learned bands go. RQ4: how throughput scales with CPU threads.}
 
 \bibliographystyle{plainnat}
 \bibliography{refs}

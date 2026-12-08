@@ -46,6 +46,56 @@ def band_weights(wavelengths_nm, edges_nm):
     return responses / responses.sum(dim=1, keepdim=True)
 
 
+def load_band_edges(path):
+    """Read band edges from a CSV with columns name, lower_nm, upper_nm.
+
+    Lines starting with # are comments. Returns a dict from band name to
+    (lower, upper) in nm, in file order.
+    """
+    import csv
+
+    with open(path, newline="") as file:
+        lines = [line for line in file if line.strip() and not line.lstrip().startswith("#")]
+    edges = {}
+    for row in csv.DictReader(lines):
+        low, high = float(row["lower_nm"]), float(row["upper_nm"])
+        if not low < high:
+            raise ValueError(f"{path}: band {row['name']!r} has lower edge >= upper edge")
+        edges[row["name"].strip()] = (low, high)
+    if not edges:
+        raise ValueError(f"{path} lists no bands. Fill in name, lower_nm, upper_nm rows.")
+    return edges
+
+
+def simulable_bands(edges_nm, wavelengths_nm, gap_factor=3.0):
+    """Split bands into those the candidate wavelengths can simulate and the rest.
+
+    A band cannot be simulated if it extends beyond the candidate range (for
+    example thermal bands) or overlaps a gap in the candidates, such as a removed
+    water-vapour window. A Gaussian there would be renormalised onto the gap's
+    edges and describe a different band.
+
+    Args:
+        edges_nm: Dict from band name to (lower, upper) edges in nm.
+        wavelengths_nm: Ascending candidate wavelengths.
+        gap_factor: Spacing, in multiples of the median spacing, that counts as a gap.
+
+    Returns:
+        (kept, skipped): lists of band names, in input order.
+    """
+    wavelengths = torch.as_tensor(wavelengths_nm, dtype=torch.float64)
+    spacing = wavelengths.diff()
+    is_gap = spacing > gap_factor * spacing.median()
+    gaps = list(zip(wavelengths[:-1][is_gap].tolist(), wavelengths[1:][is_gap].tolist()))
+    low_limit, high_limit = float(wavelengths[0]), float(wavelengths[-1])
+    kept, skipped = [], []
+    for name, (low, high) in edges_nm.items():
+        inside = low >= low_limit and high <= high_limit
+        clear = all(high <= gap_low or low >= gap_high for gap_low, gap_high in gaps)
+        (kept if inside and clear else skipped).append(name)
+    return kept, skipped
+
+
 def candidate_band_mask(wavelengths_nm, windows=WATER_VAPOUR_WINDOWS_NM):
     """Return a boolean mask that is True for bands outside the excluded windows."""
     wavelengths_nm = torch.as_tensor(wavelengths_nm)
